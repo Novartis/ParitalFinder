@@ -1,6 +1,6 @@
-# partialFinder
+# PartialFinder
 
-**partialFinder** is a Nextflow pipeline for detecting and characterizing partial recombinant adeno-associated virus (rAAV) genome species from PacBio HiFi sequencing data.
+**PartialFinder** is a Nextflow pipeline for detecting and characterizing partial recombinant adeno-associated virus (rAAV) genome species from PacBio HiFi sequencing data.
 
 The pipeline identifies partial genome species based on the number of BLAST hits against a gene of interest (GOI) and PacBio read-length distributions. Candidate species are identified using kernel density estimation (KDE), extracted and aligned to the full AAV reference, and characterized using sequencing depth and plateau-change analysis.
 
