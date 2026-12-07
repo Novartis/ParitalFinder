@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>partialFinder User Guide</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<style>
+:root { --navy:#1F3A5F; --blue:#4C78A8; --grey:#6b7785; --line:#e3e8ee; --bg:#f5f7fa; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:#222; font-family:'Segoe UI',Helvetica,Arial,sans-serif; line-height:1.6; }
+header { background:linear-gradient(135deg,var(--navy),var(--blue)); color:#fff; padding:36px 48px 28px; }
+header h1 { margin:0; font-size:2em; font-weight:600; }
+header p { margin:6px 0 0; opacity:.85; }
+.layout { display:flex; max-width:1200px; margin:0 auto; }
+nav { flex:0 0 250px; position:sticky; top:0; align-self:flex-start; padding:24px 16px 24px 24px; font-size:.9em; max-height:100vh; overflow:auto; }
+nav a { display:block; color:var(--navy); text-decoration:none; padding:3px 0; }
+nav a:hover { text-decoration:underline; }
+nav a.sub { padding-left:14px; color:var(--grey); font-size:.95em; }
+main { flex:1; min-width:0; padding:16px 32px 56px 16px; }
+section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:6px 28px 22px; margin-top:20px; }
+h2 { color:var(--navy); border-bottom:2px solid var(--blue); padding-bottom:6px; font-size:1.35em; }
+h3 { color:var(--navy); font-size:1.05em; margin:22px 0 6px; }
+code { background:#eef2f7; padding:1px 5px; border-radius:3px; font-family:Consolas,Menlo,monospace; font-size:.9em; }
+pre { background:#1e2a3a; color:#e6edf5; padding:12px 16px; border-radius:6px; overflow:auto; font-size:.85em; line-height:1.45; }
+pre code { background:none; padding:0; color:inherit; }
+table { border-collapse:collapse; margin:10px 0 16px; font-size:.9em; width:100%; }
+th { background:var(--navy); color:#fff; text-align:left; padding:6px 10px; }
+td { padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+tbody tr:nth-child(even) { background:#f7f9fb; }
+.note { background:#eef5fc; border-left:4px solid var(--blue); padding:8px 14px; border-radius:4px; margin:12px 0; }
+.warn { background:#fff6e5; border-left:4px solid #e0a030; padding:8px 14px; border-radius:4px; margin:12px 0; }
+.flow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; }
+.flow span { background:var(--navy); color:#fff; border-radius:6px; padding:6px 12px; font-size:.85em; }
+.flow i { color:var(--grey); font-style:normal; }
+footer { text-align:center; color:var(--grey); font-size:.8em; padding:18px; }
+@media print {
+  body { background:#fff; }
+  nav { display:none; }
+  .layout { display:block; }
+  main { padding:0; }
+  section { break-inside:auto; border:none; padding:0 0 8px; }
+  h2 { break-after:avoid; }
+  pre, table, .note, .warn { break-inside:avoid; }
+  header { padding:20px 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>partialFinder User Guide</h1>
+  <p>Nextflow pipeline to detect partial rAAV genome species in PacBio HiFi data</p>
+</header>
+<div class="layout">
+<nav>
+  <a href="#overview">1. Overview</a>
+  <a href="#requirements">2. Requirements</a>
+  <a href="#install">3. Installation</a>
+  <a href="#input">4. Input samplesheet</a>
+  <a href="#run">5. Running the pipeline</a>
+  <a href="#params">6. Parameters</a>
+  <a href="#steps">7. Workflow steps</a>
+  <a href="#outputs">8. Output files</a>
+  <a href="#report">9. Reading the report</a>
+  <a href="#plateau">10. Plateau-change detection</a>
+  <a href="#trouble">11. Troubleshooting</a>
+</nav>
+
+<main>
+
+<section id="overview">
+<h2>1. Overview</h2>
+<p>partialFinder finds sequence species that carry only part of the intended rAAV genome, for example the monomer of a self-complementary AAV (scAAV) or an scAAV of partial length. It uses BLAST of each read against the gene of interest and the length of the PacBio HiFi reads.</p>
+<p>The pipeline works in six analysis steps. The sections of the final report follow the same order:</p>
+<div class="flow">
+  <span>1 Sample QC</span><i>&rarr;</i>
+  <span>2 BLAST hits</span><i>&rarr;</i>
+  <span>3 Length peaks (KDE)</span><i>&rarr;</i>
+  <span>4 Read extraction</span><i>&rarr;</i>
+  <span>5 Depth</span><i>&rarr;</i>
+  <span>6 Plateau changes</span>
+</div>
+<p>In short:</p>
+<ol>
+  <li>Reads are BLASTed against the gene of interest (GOI); reads are grouped by their number of hits.</li>
+  <li>Within each group the read-length distribution is analysed with a kernel density estimate (KDE); peaks are fragment species.</li>
+  <li>Reads under each peak are extracted, aligned to the full AAV reference and their depth is plotted.</li>
+  <li>Plateau changes in each depth profile are detected and marked in the plot.</li>
+  <li>An HTML and a PDF report are written for every sample.</li>
+</ol>
+<div class="note">Reads whose length is within the full AAV length &plusmn; 50 bp (dominant full-length product) are excluded before KDE peak detection, so that partial species are not hidden by the main peak.</div>
+</section>
+
+<section id="requirements">
+<h2>2. Requirements</h2>
+<table>
+<thead><tr><th>Software</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td>Nextflow (tested 24.10.5)</td><td>workflow engine</td></tr>
+<tr><td>BLAST+ (tested 2.14.1)</td><td>BLAST of reads against the GOI</td></tr>
+<tr><td>R (tested 4.5.1)</td><td>KDE peaks, plateau detection, plots, reports</td></tr>
+<tr><td>samtools</td><td>read counts, read lengths, depth</td></tr>
+<tr><td>pbmm2</td><td>alignment of PacBio reads to the full AAV reference</td></tr>
+<tr><td>seqtk</td><td>extraction of reads by ID</td></tr>
+</tbody>
+</table>
+<p>R packages: <code>ggplot2</code>, <code>data.table</code> (plateau detection), <code>gridExtra</code>, <code>png</code> (PDF report). The plateau script tries to install <code>ggplot2</code> and <code>data.table</code> automatically when they are missing; install the others beforehand if the compute nodes have no internet access.</p>
+<p>Example environment on the cluster:</p>
+<pre><code>ml Nextflow/24.10.5
+ml BLAST+/2.14.1-gompi-2023a
+ml R/4.5.1-foss-2023a</code></pre>
+</section>
+
+<section id="install">
+<h2>3. Installation</h2>
+<p>Place the project folder somewhere on a shared file system. It contains:</p>
+<pre><code>main.nf                          entry workflow
+input_samples.tsv                samplesheet (example)
+modules/
+  scaav_sample_qc/               total reads, read-length plots, full-AAV depth
+  scaav_frag_blast/              BLAST against the GOI
+  scaav_group_by_hits/           group reads by number of hits
+  scaav_peak_analysis/           KDE peak detection (peak_detection.R)
+  scaav_merge_close_peaks/       merge peaks closer than 100 bp
+  scaav_extract_peak_reads/      extract reads under each peak
+  scaav_split_peak_reads/        split reads into chunks
+  scaav_align_chunks_depth/      pbmm2 alignment and depth
+  scaav_plateau_changes/         plateau-change detection (plateau_changes.R)
+  scaav_final_report/            HTML and PDF report</code></pre>
+<div class="note">The R scripts are called by absolute module path, so the project folder must be readable from all compute nodes.</div>
+</section>
+
+<section id="input">
+<h2>4. Input samplesheet</h2>
+<p>A tab-separated file with one row per sample (<code>input_samples.tsv</code>):</p>
+<table>
+<thead><tr><th>Column</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>sample_id</code></td><td>unique sample name; used in all output names</td></tr>
+<tr><td><code>aav_length</code></td><td>length (bp) of the full-length AAV (for scAAV the dimer). Reads within &plusmn; 50 bp of this length are ignored for peak detection, and &plusmn; 200 bp is the range excluded in QC plot 2. Must be an integer.</td></tr>
+<tr><td><code>list_blast_hit</code></td><td>the hit-count groups to analyse, for example <code>[1,2]</code>. A read can have 1, 2, 3 &hellip; hits against the GOI; only the most abundant groups are of interest.</td></tr>
+<tr><td><code>min_num_reads</code></td><td>reporting cutoff: a peak is reported and plotted only if it contains more than this many reads. Must be a non-negative integer.</td></tr>
+<tr><td><code>file_aav_goi_fasta</code></td><td>FASTA of the gene of interest (without ITRs)</td></tr>
+<tr><td><code>file_fullAAV_pacbio_index</code></td><td>pbmm2 index (<code>.mmi</code>) of the full AAV genome including ITRs</td></tr>
+<tr><td><code>file_pacbio_hifi_bamfile</code></td><td>PacBio HiFi reads (BAM) of the sample</td></tr>
+<tr><td><code>path_basename</code></td><td>absolute path of the folder that contains the three files above</td></tr>
+</tbody>
+</table>
+<p>Example row:</p>
+<pre><code>sample_id  aav_length  list_blast_hit  min_num_reads  file_aav_goi_fasta  file_fullAAV_pacbio_index  file_pacbio_hifi_bamfile  path_basename
+S1         3265        [1,2]           500            goi.fasta           scAAV_genome.mmi           S1.hifi_reads.bam         /data/project1</code></pre>
+</section>
+<section id="run">
+<h2>5. Running the pipeline</h2>
+<pre><code>nextflow run main.nf --input_samples input_samples.tsv --outdir results -resume</code></pre>
+<p>Without <code>--outdir</code> the results go to <code>results/</code>. <code>-resume</code> re-uses finished steps, so after a failure or after changing a late-stage parameter only the affected steps are repeated.</p>
+<p>On an SGE cluster, put the same command in a job script, for example:</p>
+<pre><code>#! /bin/bash
+#$ -N partialFinder
+#$ -S /bin/bash
+#$ -cwd
+#$ -pe smp 8
+#$ -l m_mem_free=12G
+#$ -l h_rt=36000
+
+ml Nextflow/24.10.5
+ml BLAST+/2.14.1-gompi-2023a
+ml R/4.5.1-foss-2023a
+
+nextflow run main.nf --input_samples input_samples.tsv --outdir results -resume</code></pre>
+<p>and submit it with <code>qsub</code>. To check that the workflow parses without running it use <code>nextflow run main.nf --input_samples input_samples.tsv -preview</code>.</p>
+</section>
+
+<section id="params">
+<h2>6. Parameters</h2>
+<p>Every parameter has a default; set one on the command line with <code>--name value</code>.</p>
+<table>
+<thead><tr><th>Parameter</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>--input_samples</code></td><td><em>required</em></td><td>samplesheet (TSV)</td></tr>
+<tr><td><code>--outdir</code></td><td><code>results</code></td><td>output folder</td></tr>
+<tr><td><code>--blast_task</code></td><td><code>blastn</code></td><td>BLAST program/task</td></tr>
+<tr><td><code>--blast_outfmt</code></td><td>outfmt 6 (12 standard columns)</td><td>BLAST output format</td></tr>
+<tr><td><code>--pbmm2_preset</code></td><td><code>CCS</code></td><td>pbmm2 preset</td></tr>
+<tr><td><code>--pbmm2_threads</code></td><td>8</td><td>alignment threads</td></tr>
+<tr><td><code>--pbmm2_sort_threads</code></td><td>2</td><td>BAM sorting threads</td></tr>
+<tr><td><code>--kde_min_scales</code></td><td>2</td><td>minimum number of bandwidth scales in which a peak must appear</td></tr>
+<tr><td><code>--kde_grid_n</code></td><td>512</td><td>number of grid points of the density (&ge; 32)</td></tr>
+<tr><td><code>--kde_prom_frac</code></td><td>0.01</td><td>minimum peak prominence as a fraction of the maximum density</td></tr>
+<tr><td><code>--kde_merge_frac</code></td><td>0.01</td><td>KDE peaks closer than this fraction of the read-length range are merged</td></tr>
+<tr><td><code>--kde_report_window</code></td><td>50</td><td>half-width (bp) of the window around a peak used to count reads</td></tr>
+<tr><td><code>--plateau_window_points</code></td><td>automatic</td><td>window size (positions) of the two-sided median contrast</td></tr>
+<tr><td><code>--plateau_min_change</code></td><td>automatic</td><td>minimum depth difference between plateaus for a change to be kept</td></tr>
+<tr><td><code>--plateau_cluster_gap</code></td><td>automatic</td><td>candidate positions closer than this (positions) are merged into one change</td></tr>
+<tr><td><code>--plateau_max_changes</code></td><td>20</td><td>maximum number of changes reported per depth profile</td></tr>
+</tbody>
+</table>
+</section>
+<section id="steps">
+<h2>7. Workflow steps</h2>
+<table>
+<thead><tr><th>#</th><th>Module</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>SCAAV_SAMPLE_QC</code></td><td>Counts reads in the BAM, extracts read lengths, aligns all reads to the full AAV reference and computes depth; writes read-length histograms (all reads, and excluding AAV length &plusmn; 200 bp), a depth plot and a QC summary table.</td></tr>
+<tr><td>2</td><td><code>SCAAV_FRAG_BLAST</code>, <code>SCAAV_GROUP_BY_HITS</code></td><td>Converts reads to FASTA, BLASTs them against the GOI and groups reads by number of BLAST hits.</td></tr>
+<tr><td>3</td><td><code>SCAAV_PEAK_ANALYSIS</code>, <code>SCAAV_MERGE_CLOSE_PEAKS</code></td><td>For each hit group, runs KDE peak detection on the read lengths (full-length reads removed), counts reads in a window around each peak and keeps peaks above <code>min_num_reads</code>. Peaks whose starts are closer than 100 bp are merged.</td></tr>
+<tr><td>4</td><td><code>SCAAV_EXTRACT_PEAK_READS</code>, <code>SCAAV_SPLIT_PEAK_READS</code></td><td>Extracts the reads whose length is within &plusmn; 100 bp of each peak center. In a hit group with <em>n</em> hits each read is cut into <em>n</em> equal chunks, so that repeated copies align on top of each other.</td></tr>
+<tr><td>5</td><td><code>SCAAV_ALIGN_CHUNKS_DEPTH</code></td><td>Aligns the chunks of every partial to the full AAV reference with pbmm2 and computes per-position depth.</td></tr>
+<tr><td>6</td><td><code>SCAAV_PLATEAU_CHANGES</code></td><td>Detects plateau changes in each depth profile and draws a vertical line at each change.</td></tr>
+<tr><td>7</td><td><code>SCAAV_FINAL_REPORT</code></td><td>Collects all results into <code>report_&lt;sample_id&gt;/</code> with <code>index.html</code> and a PDF.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="outputs">
+<h2>8. Output files</h2>
+<p>All folders are inside <code>--outdir</code>:</p>
+<table>
+<thead><tr><th>Folder</th><th>Content</th></tr></thead>
+<tbody>
+<tr><td><code>bam_read_counts/</code></td><td><code>&lt;sample&gt;.total_reads.txt</code></td></tr>
+<tr><td><code>sample_qc/qc_&lt;sample&gt;/</code></td><td>QC PNGs and <code>&lt;sample&gt;.qc_summary.tsv</code></td></tr>
+<tr><td><code>blastdb/</code>, <code>reads_fasta/</code>, <code>blast_merged/</code></td><td>BLAST database, read FASTA, merged BLAST tables</td></tr>
+<tr><td><code>grouped_by_hits/</code></td><td>reads and read lengths per hit group</td></tr>
+<tr><td><code>peak_analysis/peaks_&lt;sample&gt;/</code></td><td>KDE tables and plots per hit group, <code>&lt;sample&gt;.all_hit_groups.peaks.tsv</code> (all reported peaks)</td></tr>
+<tr><td><code>peak_merge/</code></td><td>merged peak tables</td></tr>
+<tr><td><code>peak_reads/</code>, <code>peak_reads_chunks/</code></td><td>extracted reads per peak and their chunks; <code>&lt;sample&gt;.peak_read_extraction_summary.tsv</code></td></tr>
+<tr><td><code>align_depth/align_depth_&lt;sample&gt;/</code></td><td>BAM and <code>.chunks.depth.txt</code> for every partial</td></tr>
+<tr><td><code>plateau_changes/plateau_&lt;sample&gt;/</code></td><td>plateau plots (PDF, PNG) and three TSV tables (see section 10)</td></tr>
+<tr><td><code>final_report/samples/report_&lt;sample&gt;/</code></td><td><code>index.html</code>, <code>report_&lt;sample&gt;.pdf</code> and the plots and tables used by them</td></tr>
+</tbody>
+</table>
+<p>A partial species is identified by its file name, <code>&lt;sample&gt;.hits_&lt;h&gt;.center_&lt;c&gt;.chunks...</code>, where <code>h</code> is the hit group and <code>c</code> the peak center (fragment length in bp).</p>
+<div class="note">Open <code>index.html</code> from inside its folder; it refers to images with relative paths. If you move the HTML file, move the whole <code>report_&lt;sample&gt;</code> folder.</div>
+</section>
+<section id="report">
+<h2>9. Reading the report</h2>
+<p>The HTML and PDF reports contain the same six sections, in workflow order, after a header with four key numbers: total reads, median read length, number of partial species and number of plateau changes.</p>
+<h3>1. Sample QC</h3>
+<p>A table of read statistics (read length, reads near the full AAV length, depth on the full AAV reference) and three plots: read-length histogram of all reads, histogram excluding the full-length AAV, and depth across the full AAV reference. A large share of reads at the AAV length is expected; shorter peaks in plot 2 suggest partial species.</p>
+<h3>2. BLAST hit-count summary</h3>
+<p>Number of reads with 1, 2, 3 &hellip; BLAST hits against the GOI.</p>
+<h3>3. Fragment-length peaks (KDE)</h3>
+<p>A table of reported peaks (hit group, counting window, reads, percentage of all reads, fragment length) and a histogram with KDE curve per hit group. Red dashed lines mark reported peaks, labelled with position and read count.</p>
+<h3>4. Peak read extraction</h3>
+<p>For each peak, the window of read lengths and the number of reads extracted for alignment.</p>
+<h3>5. Depth of partial species</h3>
+<p>One depth-versus-position plot per partial, showing which part of the AAV genome the reads cover.</p>
+<h3>6. Plateau changes</h3>
+<p>A summary per partial (number of plateaus and changes, positions of changes), a table of every detected change and the depth plots with the changes marked. See next section.</p>
+</section>
+
+<section id="plateau">
+<h2>10. Plateau-change detection</h2>
+<p>The depth profile of a partial usually consists of flat stretches (plateaus) separated by steps, for example where reads end or an ITR/hairpin region begins. The plateau step finds these steps automatically for every partial.</p>
+<h3>Method</h3>
+<ol>
+  <li>The depth is smoothed with a running median.</li>
+  <li>At each position the median depth of the window to the left is compared with the window to the right.</li>
+  <li>Positions whose difference exceeds a threshold are candidates. The automatic threshold is the largest of: median + 8 MAD of all differences, 8 &times; local noise, and 12 % of the depth range.</li>
+  <li>Candidates close together are clustered; the best one of each cluster is kept (at most <code>plateau_max_changes</code>).</li>
+  <li>Neighbouring plateaus whose median depths differ by less than the threshold are merged again.</li>
+</ol>
+<p>A profile with no step has one plateau and no change. Samples with several reference contigs are analysed per contig (the six with the highest mean depth).</p>
+<h3>Plots</h3>
+<p>Grey points are the depth, the blue line the smoothed depth, coloured horizontal segments the plateau medians, and <strong>red dashed vertical lines</strong> the detected changes, labelled with the number, the direction (jump upward or drop downward) and the position in bp.</p>
+<h3>Tables</h3>
+<table>
+<thead><tr><th>File</th><th>One row per</th><th>Main columns</th></tr></thead>
+<tbody>
+<tr><td><code>plateau_changes_by_file.tsv</code></td><td>partial and contig</td><td>number of points, plateaus, changes, thresholds used</td></tr>
+<tr><td><code>plateau_changes_by_change.tsv</code></td><td>detected change</td><td><code>x_boundary</code> (position), direction, plateau medians before/after, difference</td></tr>
+<tr><td><code>plateau_segments_by_file.tsv</code></td><td>plateau</td><td>start and end position, median and mean depth</td></tr>
+</tbody>
+</table>
+<h3>Tuning</h3>
+<p>If real steps are missed, lower <code>--plateau_min_change</code> or reduce <code>--plateau_window_points</code>. If noise creates false steps, raise <code>--plateau_min_change</code> or <code>--plateau_cluster_gap</code>. Only the plateau and report steps are repeated when you re-run with <code>-resume</code>.</p>
+<div class="warn">Detection needs at least 30 positions per profile. Profiles with fewer are listed in <code>plateau_changes_by_file.tsv</code> with an <code>error</code> value instead of results.</div>
+</section>
+<section id="trouble">
+<h2>11. Troubleshooting</h2>
+<table>
+<thead><tr><th>Problem</th><th>What to check</th></tr></thead>
+<tbody>
+<tr><td><code>Missing --input_samples</code></td><td>Pass <code>--input_samples</code> with the samplesheet path.</td></tr>
+<tr><td>Error mentioning <code>aav_length must be an integer</code></td><td>Use whole numbers without units in <code>aav_length</code> and <code>min_num_reads</code>.</td></tr>
+<tr><td>A process fails</td><td>Open <code>.nextflow.log</code>, find <em>Command error</em> and the work directory; enter that directory and run <code>bash .command.run</code> to reproduce.</td></tr>
+<tr><td>R package not found in report step</td><td>Install <code>gridExtra</code> and <code>png</code> in the R library used by the cluster module.</td></tr>
+<tr><td>No partials in the report</td><td>No peak exceeded <code>min_num_reads</code>; lower it in the samplesheet or check <code>list_blast_hit</code>.</td></tr>
+<tr><td>Images missing in <code>index.html</code></td><td>Open the file from its original folder (images are loaded by relative path).</td></tr>
+<tr><td>Change of a parameter has no effect</td><td>Use <code>-resume</code> only for steps downstream of the parameter; otherwise delete the affected <code>work</code> folders or run without <code>-resume</code>.</td></tr>
+</tbody>
+</table>
+</section>
+
+</main>
+</div>
+<footer>partialFinder user guide</footer>
+</body>
+</html>
